@@ -11,13 +11,17 @@ import Unauthorized from "@/pages/Unauthorized";
 import ClientList from "@/pages/projects/ClientList";
 import ClientForm from "@/pages/projects/ClientForm";
 import TaskTable from "@/pages/projects/TaskTable";
-import TimelineView from "@/pages/projects/TimelineView";
 import Settings from "@/pages/Settings";
-
 
 // Admin user mgmt
 import UserList from "@/pages/users/UserList";
 import UserForm from "@/pages/users/UserForm";
+
+// Time Tracker
+import TimeTrackerPage from "@/pages/TimeTracker";
+import TaskDetail from "@/pages/TaskDetail";
+import TimesheetPage from "@/pages/TimesheetPage";
+import Timeline from "@/pages/Timeline";
 
 // Guards
 import RequireAuth from "@/components/requireAuth";
@@ -98,21 +102,51 @@ const AppRoutes = () => {
         }
       />
       <Route
-        path="/timeline"
-        element={
-          <RequireAdmin>
-            <Layout>
-              <TimelineView />
-            </Layout>
-          </RequireAdmin>
-        }
-      />
-      <Route
         path="/settings"
         element={
           <RequireAuth>
             <Layout>
               <Settings />
+            </Layout>
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/time-tracker"
+        element={
+          <RequireAuth>
+            <Layout>
+              <TimeTrackerPage />
+            </Layout>
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/tasks/:taskId"
+        element={
+          <RequireAuth>
+            <Layout>
+              <TaskDetail />
+            </Layout>
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/timesheet"
+        element={
+          <RequireAuth>
+            <Layout>
+              <TimesheetPage />
+            </Layout>
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/timeline"
+        element={
+          <RequireAuth>
+            <Layout>
+              <Timeline />
             </Layout>
           </RequireAuth>
         }

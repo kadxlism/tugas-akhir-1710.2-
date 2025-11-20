@@ -63,17 +63,31 @@ const UserForm = () => {
   if (loading && id) {
     return (
       <div className="p-4">
-        <div className="text-center">Loading...</div>
+        <div className="text-center text-gray-700">Loading...</div>
       </div>
     );
   }
 
   return (
-    <div className="p-6 max-w-2xl mx-auto">
-      <div className="bg-white rounded-lg shadow-md p-6">
-        <h1 className="text-2xl font-bold mb-6 text-gray-800">
-          {id ? 'Edit User' : 'Tambah User Baru'}
-        </h1>
+    <div className="p-2 sm:p-4 lg:p-6">
+      <div className="max-w-3xl mx-auto bg-white rounded-2xl shadow-xl border border-gray-100 p-6 sm:p-8">
+        <div className="flex items-center justify-between mb-6">
+          <div className="flex items-center space-x-3">
+            <div className="w-8 h-8 sm:w-10 sm:h-10 bg-linear-to-br from-white to-blue-100 rounded-xl flex items-center justify-center shadow-lg">
+              <svg className="w-4 h-4 sm:w-5 sm:h-5 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+              </svg>
+            </div>
+            <div>
+              <h1 className="text-xl sm:text-2xl font-bold text-gray-900">
+                {id ? 'Edit User' : 'Tambah User Baru'}
+              </h1>
+              <p className="text-xs sm:text-sm text-gray-600">
+                {id ? 'Perbarui informasi akun user' : 'Buat akun baru untuk anggota tim'}
+              </p>
+            </div>
+          </div>
+        </div>
 
         {errors.general && (
           <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded mb-4">
@@ -164,14 +178,14 @@ const UserForm = () => {
             <button
               type="submit"
               disabled={loading}
-              className="flex-1 bg-blue-600 text-white py-2 px-4 rounded-md hover:bg-blue-700 active:bg-blue-800 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed active:text-white hover:text-white transition-colors duration-200"
+              className="flex-1 bg-linear-to-r from-blue-500 to-blue-600 text-white py-2.5 px-4 rounded-xl hover:from-blue-600 hover:to-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-200"
             >
               {loading ? 'Menyimpan...' : (id ? 'Update User' : 'Simpan User')}
             </button>
             <button
               type="button"
               onClick={() => navigate('/users')}
-              className="flex-1 bg-gray-300 text-gray-700 py-2 px-4 rounded-md hover:bg-gray-400 active:bg-gray-500 focus:outline-none focus:ring-2 focus:ring-gray-500 active:text-gray-800 hover:text-gray-800 transition-colors duration-200"
+              className="flex-1 bg-gray-100 text-gray-700 py-2.5 px-4 rounded-xl hover:bg-gray-200 focus:outline-none focus:ring-2 focus:ring-gray-400 transition-colors duration-200"
             >
               Batal
             </button>

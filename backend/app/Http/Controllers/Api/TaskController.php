@@ -6,7 +6,10 @@ use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use App\Models\Project;
 use App\Models\Task;
+use App\Models\TimeLog;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
+use Carbon\Carbon;
 
 class TaskController extends Controller
 {
@@ -77,6 +80,23 @@ class TaskController extends Controller
             'priority' => 'in:low,medium,high',
         ]);
 
+        // Auto-populate paket and category from Project/Client if not provided
+        if (empty($data['paket']) || empty($data['category'])) {
+            $project = Project::with('clientData')->find($data['project_id']);
+
+            if ($project && $project->clientData) {
+                // Auto-fill paket from client if not provided
+                if (empty($data['paket']) && $project->clientData->package) {
+                    $data['paket'] = $project->clientData->package;
+                }
+
+                // Auto-fill category from client if not provided
+                if (empty($data['category']) && $project->clientData->category) {
+                    $data['category'] = $project->clientData->category;
+                }
+            }
+        }
+
         $task = Task::create($data);
         $task->load(['assignee', 'project']);
 
@@ -91,7 +111,7 @@ class TaskController extends Controller
         $user = Auth::user();
 
         // Debug: Log request data
-        \Log::info('Update task request data:', $request->all());
+        Log::info('Update task request data:', $request->all());
 
         $data = $request->validate([
             'title' => 'sometimes|string|max:255',
@@ -101,7 +121,7 @@ class TaskController extends Controller
             'status' => 'sometimes|in:todo,in_progress,review,done',
             'assigned_to' => 'sometimes|nullable|exists:users,id',
             'due_date' => 'sometimes|date|nullable',
-            'priority' => 'sometimes|in:low,medium,high',
+            'priority' => 'in:low,medium,high',
         ]);
 
         // Jika bukan admin, tapi dia adalah assignee, boleh ubah status dan deskripsi
@@ -109,19 +129,35 @@ class TaskController extends Controller
             // Hapus category dari data jika ada (keamanan tambahan)
             unset($data['category']);
             $allowedFields = array_intersect_key($data, array_flip(['status', 'description']));
-            \Log::info('User updating task with allowed fields:', $allowedFields);
-            $task->update($allowedFields);
+            Log::info('User updating task with allowed fields:', $allowedFields);
+
+            // Check if status is being changed to "done"
+            if (isset($allowedFields['status']) && $allowedFields['status'] === 'done' && $task->status !== 'done') {
+                $task->update($allowedFields);
+                $this->stopTimersForTask($task->id);
+            } else {
+                $task->update($allowedFields);
+            }
+
             return response()->json($task);
         }
 
         // Admin atau CS bisa ubah semua field termasuk category
         if (in_array($user->role, ['admin', 'customer_service'])) {
-            \Log::info('Updating task with data:', $data);
-            $task->update($data);
-            \Log::info('Task updated successfully');
+            Log::info('Updating task with data:', $data);
+
+            // Check if status is being changed to "done"
+            if (isset($data['status']) && $data['status'] === 'done' && $task->status !== 'done') {
+                $task->update($data);
+                $this->stopTimersForTask($task->id);
+            } else {
+                $task->update($data);
+            }
+
+            Log::info('Task updated successfully');
             return response()->json($task);
         }
-        
+
         // Jika user bukan admin/CS dan bukan assignee, hapus category dari data
         unset($data['category']);
 
@@ -140,11 +176,52 @@ class TaskController extends Controller
         ]);
 
         if ($user->role === 'admin' || $user->role === 'customer_service' || $user->id === $task->assigned_to) {
+            $oldStatus = $task->status;
             $task->update(['status' => $data['status']]);
+
+            // Auto-stop timers if task becomes "Done"
+            if ($data['status'] === 'done' && $oldStatus !== 'done') {
+                $this->stopTimersForTask($task->id);
+            }
+
             return response()->json($task);
         }
 
         return response()->json(['message' => 'Unauthorized'], 403);
+    }
+
+    /**
+     * Stop all active timers for a task
+     */
+    private function stopTimersForTask($taskId)
+    {
+        $activeTimers = TimeLog::where('task_id', $taskId)
+            ->whereNull('end_time')
+            ->get();
+
+        foreach ($activeTimers as $timer) {
+            $startTime = Carbon::parse($timer->start_time);
+            $endTime = Carbon::now();
+
+            // Calculate total duration in minutes
+            $totalDuration = $endTime->diffInMinutes($startTime);
+
+            // If paused, add the remaining paused time
+            if ($timer->paused_at) {
+                $pausedAt = Carbon::parse($timer->paused_at);
+                $pausedDuration = $endTime->diffInMinutes($pausedAt);
+                $timer->paused_duration_minutes += $pausedDuration;
+                $timer->paused_at = null;
+            }
+
+            // Net duration = total - paused
+            $netDuration = max(0, $totalDuration - $timer->paused_duration_minutes);
+
+            $timer->update([
+                'end_time' => $endTime,
+                'duration_minutes' => $netDuration,
+            ]);
+        }
     }
 
     /**
@@ -217,7 +294,7 @@ class TaskController extends Controller
 
         $taskTitle = $task->title;
         $task->delete();
-        
+
         return response()->json([
             'message' => 'Task deleted successfully',
             'task_title' => $taskTitle

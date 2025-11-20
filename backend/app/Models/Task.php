@@ -19,6 +19,7 @@ class Task extends Model
         'priority', // low, medium, high
         'paket',    // startup, business, enterprise, elite, custom
         'category', // Company Profil, Web Design, SMM, Logo
+        'actual_time_minutes',
     ];
 
     protected $dates = ['due_date'];
@@ -39,5 +40,11 @@ class Task extends Model
     public function comments()
     {
         return $this->hasMany(Comment::class);
+    }
+
+    // Relasi: Time Logs
+    public function timeLogs()
+    {
+        return $this->hasMany(TimeLog::class);
     }
 }

@@ -10,7 +10,7 @@ import AddUser from '@/pages/admin/AddUser';
 import EditUser from '@/pages/admin/EditUser';
 import ClientList from '@/pages/projects/ClientList';
 import TaskTable from '@/pages/projects/TaskTable';
-import TimelineView from '@/pages/projects/TimelineView';
+import Timeline from '@/pages/Timeline';
 import Settings from '@/pages/Settings';
 import RequireAuth from '@/components/requireAuth';
 
@@ -109,7 +109,7 @@ const routes = [
     path: '/timeline',
     element: (
       <RequireAuth>
-        <TimelineView />
+        <Timeline />
       </RequireAuth>
     ),
   },

@@ -2,7 +2,7 @@
 import axios from "@/services/axios";
 
 export const fetchProjects = async () => {
-  return axios.get("/api/projects");
+  return axios.get("/projects");
 };
 
 export const createProject = async (data: {
@@ -12,5 +12,5 @@ export const createProject = async (data: {
   end_date?: string;
   description?: string;
 }) => {
-  return axios.post("/api/projects", data);
+  return axios.post("/projects", data);
 };

@@ -10,6 +10,7 @@ const emptyForm = {
   due_date: "",
   status: "todo",
   paket: "",
+  project_id: undefined as number | undefined,
   assigned_to: undefined as number | undefined,
   description: "",
   category: ""
@@ -20,6 +21,7 @@ const TaskTable = () => {
   const { user } = useAuth();
   const { addNotification } = useNotification(); // ✅ akses notifikasi
   const [assignees, setAssignees] = useState<any[]>([]);
+  const [projects, setProjects] = useState<any[]>([]);
   const [profilePhotos, setProfilePhotos] = useState<Record<number, string>>({});
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editTask, setEditTask] = useState<any>(null);
@@ -28,11 +30,11 @@ const TaskTable = () => {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [taskToDelete, setTaskToDelete] = useState<any>(null);
   const [showAssigneeDropdown, setShowAssigneeDropdown] = useState(false);
-  
+
   // Toast notification state
   const [showToast, setShowToast] = useState(false);
   const [toastMessage, setToastMessage] = useState("");
-  
+
   // Fungsi untuk menampilkan toast notification
   const showToastNotification = (message: string) => {
     setToastMessage(message);
@@ -41,13 +43,13 @@ const TaskTable = () => {
       setShowToast(false);
     }, 3000); // Auto dismiss setelah 3 detik
   };
-  
+
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalTasks, setTotalTasks] = useState(0);
   const [loading, setLoading] = useState(false);
-  
+
   // Search state
   const [searchTerm, setSearchTerm] = useState('');
   const [searchInput, setSearchInput] = useState('');
@@ -72,19 +74,19 @@ const TaskTable = () => {
   // Handle search with debounce
   const handleSearchInput = (value: string) => {
     setSearchInput(value);
-    
+
     // Clear existing timeout
     if (searchTimeout) {
       clearTimeout(searchTimeout);
     }
-    
+
     // Set new timeout for debounced search
     const timeout = setTimeout(() => {
       setSearchTerm(value);
       setCurrentPage(1);
       loadTasks(1, value);
     }, 500); // 500ms delay
-    
+
     setSearchTimeout(timeout);
   };
 
@@ -134,14 +136,14 @@ const TaskTable = () => {
     };
 
     window.addEventListener('profilePhotoUpdated', handleProfilePhotoUpdate);
-    
+
     // Listen for storage changes (cross-tab updates)
     const handleStorageChange = (e: StorageEvent) => {
       if (e.key && e.key.startsWith('profile_photo_')) {
         handleProfilePhotoUpdate();
       }
     };
-    
+
     window.addEventListener('storage', handleStorageChange);
 
     return () => {
@@ -155,12 +157,21 @@ const TaskTable = () => {
     // Load assignees for all users to display assigned user names
     import('@/services/axios').then(({ default: ax }) => {
       ax.get('/admin/users').then(r => {
-        setAssignees(r.data);
+        // Filter out admins from assignees
+        const filteredUsers = Array.isArray(r.data)
+          ? r.data.filter((u: any) => u.role !== 'admin')
+          : [];
+        setAssignees(filteredUsers);
         // Load profile photos after assignees are loaded
         setTimeout(() => {
           loadProfilePhotos();
         }, 100);
-      }).catch(() => {});
+      }).catch(() => { });
+
+      // Load projects for dropdown
+      ax.get('/projects').then(r => {
+        setProjects(Array.isArray(r.data) ? r.data : []);
+      }).catch(() => { });
     });
   }, [user]);
 
@@ -186,7 +197,7 @@ const TaskTable = () => {
     if (!user) return;
     try {
       localStorage.setItem(`known_tasks_${user.id}`, JSON.stringify([...taskIds]));
-    } catch {}
+    } catch { }
   };
 
   const getTaskVersions = () => {
@@ -203,26 +214,26 @@ const TaskTable = () => {
     if (!user) return;
     try {
       localStorage.setItem(`task_versions_${user.id}`, JSON.stringify([...versions]));
-    } catch {}
+    } catch { }
   };
 
   // Fungsi untuk mengubah URL menjadi link yang dapat diklik
   const convertUrlsToLinks = (text: string) => {
     if (!text) return text;
-    
+
     // Regex yang lebih komprehensif untuk mendeteksi URL termasuk Google Drive
     const urlRegex = /(https?:\/\/[^\s<>"{}|\\^`\[\]]+(?:[^\s<>"{}|\\^`\[\].,;:!?]|(?:[.,;:!?](?!\s)))*)/g;
-    
+
     return text.replace(urlRegex, (url) => {
       // Pastikan URL diakhiri dengan karakter yang valid
       const cleanUrl = url.replace(/[.,;:!?]+$/, '');
       const punctuation = url.match(/[.,;:!?]+$/)?.[0] || '';
-      
+
       // Cek apakah URL sudah menjadi link HTML
       if (text.includes(`<a href="${cleanUrl}"`) || text.includes(`href="${cleanUrl}"`)) {
         return url;
       }
-      
+
       // Validasi URL sebelum membuat link
       try {
         new URL(cleanUrl);
@@ -237,31 +248,31 @@ const TaskTable = () => {
   // Notifikasi untuk user biasa (non-admin)
   useEffect(() => {
     if (!user || user.role === 'admin' || (user as any).role === 'customer_service') return;
-    
+
     const knownTaskIds = getKnownTaskIds();
     const taskVersions = getTaskVersions();
     const current = new Set<number>();
     const newVersions = new Map<number, any>();
-    
+
     tasks.forEach(t => {
       current.add(t.id);
-      
+
       // Cek task baru yang ditugaskan ke user
       if (!knownTaskIds.has(t.id) && t.assigned_to === user.id) {
         addNotification(`Tugas baru ditugaskan: "${t.title}" 📌`, '/tasks');
       }
-      
+
       // Cek update task yang sudah ada
       const previousVersion = taskVersions.get(t.id);
       if (previousVersion && t.assigned_to === user.id) {
         // Cek apakah ada perubahan yang signifikan
-        const hasChanges = 
+        const hasChanges =
           previousVersion.title !== t.title ||
           previousVersion.status !== t.status ||
           previousVersion.description !== t.description ||
           previousVersion.due_date !== t.due_date ||
           previousVersion.priority !== t.priority;
-          
+
         if (hasChanges) {
           let changeMessage = '';
           if (previousVersion.title !== t.title) {
@@ -269,7 +280,7 @@ const TaskTable = () => {
           } else if (previousVersion.status !== t.status) {
             const statusMap: { [key: string]: string } = {
               'todo': 'Belum Dikerjakan',
-              'in_progress': 'Sedang Dalam Proses', 
+              'in_progress': 'Sedang Dalam Proses',
               'review': 'Dalam Review',
               'done': 'Selesai'
             };
@@ -290,18 +301,18 @@ const TaskTable = () => {
           } else {
             changeMessage = `Tugas "${t.title}" telah diperbarui`;
           }
-          
+
           addNotification(`${changeMessage} 🔄`, '/tasks');
         }
       }
-      
+
       // Cek jika task baru ditugaskan ke user (perubahan assignee)
-      if (previousVersion && 
-          previousVersion.assigned_to !== user.id && 
-          t.assigned_to === user.id) {
+      if (previousVersion &&
+        previousVersion.assigned_to !== user.id &&
+        t.assigned_to === user.id) {
         addNotification(`Anda ditugaskan untuk tugas: "${t.title}" 👤`, '/tasks');
       }
-      
+
       // Simpan versi task saat ini
       newVersions.set(t.id, {
         title: t.title,
@@ -312,7 +323,7 @@ const TaskTable = () => {
         assigned_to: t.assigned_to
       });
     });
-    
+
     // Simpan data tracking ke localStorage
     saveKnownTaskIds(current);
     saveTaskVersions(newVersions);
@@ -321,14 +332,14 @@ const TaskTable = () => {
   // Notifikasi untuk admin - track semua task baru dan update
   useEffect(() => {
     if (!user || user.role !== 'admin') return;
-    
+
     const getAdminKnownTaskIds = () => {
       try {
         const stored = localStorage.getItem(`admin_known_task_ids_${user.id}`);
         if (stored) {
           return new Set<number>(JSON.parse(stored));
         }
-      } catch {}
+      } catch { }
       return new Set<number>();
     };
 
@@ -340,7 +351,7 @@ const TaskTable = () => {
           const arr = JSON.parse(stored) as [number, any][];
           return new Map<number, any>(arr);
         }
-      } catch {}
+      } catch { }
       return new Map<number, any>();
     };
 
@@ -348,41 +359,41 @@ const TaskTable = () => {
       if (!user) return;
       try {
         localStorage.setItem(`admin_known_task_ids_${user.id}`, JSON.stringify([...ids]));
-      } catch {}
+      } catch { }
     };
 
     const saveAdminTaskVersions = (versions: Map<number, any>) => {
       if (!user) return;
       try {
         localStorage.setItem(`admin_task_versions_${user.id}`, JSON.stringify([...versions]));
-      } catch {}
+      } catch { }
     };
 
     const knownTaskIds = getAdminKnownTaskIds();
     const taskVersions = getAdminTaskVersions();
     const current = new Set<number>();
     const newVersions = new Map<number, any>();
-    
+
     tasks.forEach(t => {
       current.add(t.id);
-      
+
       // Cek task baru (admin perlu tahu semua task baru)
       if (!knownTaskIds.has(t.id)) {
         addNotification(`Tugas baru dibuat: "${t.title}" 📌`, '/tasks');
       }
-      
+
       // Cek update task yang sudah ada
       const previousVersion = taskVersions.get(t.id);
       if (previousVersion) {
         // Cek apakah ada perubahan yang signifikan
-        const hasChanges = 
+        const hasChanges =
           previousVersion.title !== t.title ||
           previousVersion.status !== t.status ||
           previousVersion.description !== t.description ||
           previousVersion.due_date !== t.due_date ||
           previousVersion.priority !== t.priority ||
           previousVersion.assigned_to !== t.assigned_to;
-          
+
         if (hasChanges) {
           let changeMessage = '';
           if (previousVersion.title !== t.title) {
@@ -390,7 +401,7 @@ const TaskTable = () => {
           } else if (previousVersion.status !== t.status) {
             const statusMap: { [key: string]: string } = {
               'todo': 'Belum Dikerjakan',
-              'in_progress': 'Sedang Dalam Proses', 
+              'in_progress': 'Sedang Dalam Proses',
               'review': 'Dalam Review',
               'done': 'Selesai'
             };
@@ -413,11 +424,11 @@ const TaskTable = () => {
           } else {
             changeMessage = `Tugas "${t.title}" telah diperbarui`;
           }
-          
+
           addNotification(`${changeMessage} 🔄`, '/tasks');
         }
       }
-      
+
       // Simpan versi task saat ini
       newVersions.set(t.id, {
         title: t.title,
@@ -428,7 +439,7 @@ const TaskTable = () => {
         assigned_to: t.assigned_to
       });
     });
-    
+
     // Simpan data tracking ke localStorage
     saveAdminKnownTaskIds(current);
     saveAdminTaskVersions(newVersions);
@@ -455,7 +466,7 @@ const TaskTable = () => {
       title: task.title,
       due_date: task.due_date,
       status: task.status,
-      paket: task.paket || "", 
+      paket: task.paket || "",
       assigned_to: task.assigned_to ?? undefined,
       description: task.description || "",
       category: task.category || "",
@@ -471,7 +482,7 @@ const TaskTable = () => {
         title: task.title,
         due_date: task.due_date,
         status: task.status,
-        paket: task.paket || "", 
+        paket: task.paket || "",
         assigned_to: task.assigned_to ?? undefined,
         description: task.description || "",
         category: task.category || "",
@@ -505,19 +516,19 @@ const TaskTable = () => {
         // Import axios and call delete API
         const { default: axios } = await import('@/services/axios');
         const response = await axios.delete(`/tasks/${taskToDelete.id}`);
-        
+
         // Show success notification with task title
         const taskTitle = response.data.task_title || taskToDelete.title;
-        
+
         // Show toast notification
         showToastNotification(`Data tugas berhasil dihapus!`);
-        
+
         // Also add to notification list
         addNotification(`Tugas "${taskTitle}" berhasil dihapus ✅`);
-        
+
         setShowDeleteConfirm(false);
         setTaskToDelete(null);
-        
+
         // Reload current page
         await loadTasks(currentPage, searchTerm);
       } catch (error) {
@@ -534,17 +545,17 @@ const TaskTable = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    
+
     // Validasi form
     if (!form.title.trim()) {
       addNotification('Judul tugas harus diisi');
       return;
     }
-    
+
     try {
       // Check if user is admin or customer_service to allow category modification
       const isAdminOrCS = user && (user.role === 'admin' || (user as any).role === 'customer_service');
-      
+
       if (editTask) {
         console.log('Updating task with data:', {
           title: form.title,
@@ -555,7 +566,7 @@ const TaskTable = () => {
           priority: 'medium',
           assigned_to: form.assigned_to ?? null,
         });
-        
+
         const updateData: any = {
           title: form.title,
           paket: form.paket,
@@ -565,20 +576,20 @@ const TaskTable = () => {
           priority: 'medium',
           assigned_to: form.assigned_to ?? null,
         };
-        
+
         // Only include category if user is admin or customer_service
         if (isAdminOrCS) {
           updateData.category = form.category;
         }
-        
+
         await updateTask(editTask.id, updateData);
-        
+
         // Show toast notification
         showToastNotification(`Data tugas berhasil diperbarui!`);
-        
+
         // Notifikasi untuk admin bahwa task berhasil diupdate
         addNotification(`Tugas "${form.title}" berhasil diperbarui ✅`, `/tasks`);
-        
+
         // Reload current page
         await loadTasks(currentPage, searchTerm);
       } else {
@@ -588,35 +599,35 @@ const TaskTable = () => {
           description: form.description,
           status: form.status,
           due_date: form.due_date,
-          project_id: 1,
+          project_id: form.project_id || 1, // Use selected project or default to 1
           assigned_to: form.assigned_to ?? null,
           priority: 'medium',
         };
-        
+
         // Only include category if user is admin or customer_service
         if (isAdminOrCS) {
           createData.category = form.category;
         }
-        
+
         await createTask(createData);
-        
+
         // Show toast notification
         showToastNotification(`Data tugas berhasil dibuat!`);
-        
+
         // Notifikasi untuk admin bahwa task berhasil dibuat
         addNotification(`Tugas "${form.title}" berhasil dibuat ✅`, `/tasks`);
-        
+
         // Reload first page to show new task
         await loadTasks(1);
       }
-      
+
       // Reset form dan tutup modal
       setForm(emptyForm);
       setEditTask(null);
       setIsEditing(false);
       setIsModalOpen(false);
       setShowAssigneeDropdown(false);
-      
+
     } catch (err) {
       console.error('Error saving task:', err);
       addNotification('Gagal menyimpan tugas');
@@ -680,15 +691,15 @@ const TaskTable = () => {
           </div>
         </div>
         {user && (user.role === 'admin' || (user as any).role === 'customer_service') && (
-        <button
-          onClick={handleAdd}
-          className="bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white px-4 py-2 sm:px-6 sm:py-3 rounded-lg sm:rounded-xl shadow-lg hover:shadow-xl transition-all duration-200 flex items-center justify-center space-x-2 text-sm sm:text-base"
-        >
-          <svg className="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
-          </svg>
-          <span>Tambahkan Tugas</span>
-        </button>
+          <button
+            onClick={handleAdd}
+            className="bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white px-4 py-2 sm:px-6 sm:py-3 rounded-lg sm:rounded-xl shadow-lg hover:shadow-xl transition-all duration-200 flex items-center justify-center space-x-2 text-sm sm:text-base"
+          >
+            <svg className="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
+            </svg>
+            <span>Tambahkan Tugas</span>
+          </button>
         )}
       </div>
 
@@ -770,141 +781,139 @@ const TaskTable = () => {
                   </th>
                 </tr>
               </thead>
-            <tbody className="bg-white divide-y divide-gray-100">
-              {tasks.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="px-4 sm:px-6 py-8 sm:py-12 text-center">
-                    <div className="flex flex-col items-center space-y-3">
-                      <div className="w-12 h-12 sm:w-16 sm:h-16 bg-gray-100 rounded-full flex items-center justify-center">
-                        <svg className="w-6 h-6 sm:w-8 sm:h-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
-                        </svg>
-                      </div>
-                      <p className="text-sm sm:text-base lg:text-lg text-gray-500">Belum ada tugas</p>
-                      <p className="text-xs sm:text-sm text-gray-400 px-4">Klik "Tambahkan Tugas" untuk membuat tugas pertama</p>
-                    </div>
-                  </td>
-                </tr>
-              ) : (
-                tasks.map((task, index) => (
-                  <tr key={task.id} className={`hover:bg-gray-50 transition-colors ${index % 2 === 0 ? 'bg-white' : 'bg-gray-25'}`}>
-                    <td className="px-3 sm:px-4 lg:px-6 py-3 sm:py-4">
-                      <div className="flex items-center min-w-0">
-                        <div className="w-6 h-6 sm:w-8 sm:h-8 bg-gradient-to-br from-blue-500 to-blue-600 rounded-lg flex items-center justify-center mr-2 sm:mr-3 flex-shrink-0">
-                          <svg className="w-3 h-3 sm:w-4 sm:h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+              <tbody className="bg-white divide-y divide-gray-100">
+                {tasks.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-4 sm:px-6 py-8 sm:py-12 text-center">
+                      <div className="flex flex-col items-center space-y-3">
+                        <div className="w-12 h-12 sm:w-16 sm:h-16 bg-gray-100 rounded-full flex items-center justify-center">
+                          <svg className="w-6 h-6 sm:w-8 sm:h-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
                           </svg>
                         </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="text-xs sm:text-sm font-medium text-gray-900 truncate">{task.title}</div>
-                          <div className="text-xs text-gray-500">ID: {task.id}</div>
-                          <div className="sm:hidden mt-1">
-                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${
-                              task.category === 'Company Profil' ? 'bg-purple-100 text-purple-800 border-purple-200' :
-                              task.category === 'Web Design' ? 'bg-blue-100 text-blue-800 border-blue-200' :
-                              task.category === 'SMM' ? 'bg-pink-100 text-pink-800 border-pink-200' :
-                              task.category === 'Logo' ? 'bg-orange-100 text-orange-800 border-orange-200' :
-                              'bg-gray-100 text-gray-800 border-gray-200'
-                            }`}>
-                              {task.category || 'Tidak ada'}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="px-3 sm:px-4 lg:px-6 py-3 sm:py-4 whitespace-nowrap hidden sm:table-cell">
-                      <span className={`inline-flex items-center px-2 sm:px-3 py-1 rounded-full text-xs font-medium border ${
-                        task.category === 'Company Profil' ? 'bg-purple-100 text-purple-800 border-purple-200' :
-                        task.category === 'Web Design' ? 'bg-blue-100 text-blue-800 border-blue-200' :
-                        task.category === 'SMM' ? 'bg-pink-100 text-pink-800 border-pink-200' :
-                        task.category === 'Logo' ? 'bg-orange-100 text-orange-800 border-orange-200' :
-                        'bg-gray-100 text-gray-800 border-gray-200'
-                      }`}>
-                        {task.category || 'Tidak ada'}
-                      </span>
-                    </td>
-                    <td className="px-3 sm:px-4 lg:px-6 py-3 sm:py-4 whitespace-nowrap hidden md:table-cell">
-                      <span className="inline-flex items-center px-2 sm:px-3 py-1 rounded-full text-xs font-medium bg-gradient-to-r from-yellow-100 to-yellow-200 text-yellow-800 border border-yellow-300">
-                        {task.paket || 'Belum ditentukan'}
-                      </span>
-                    </td>
-                    <td className="px-3 sm:px-4 lg:px-6 py-3 sm:py-4 whitespace-nowrap hidden lg:table-cell">
-                      <div className="flex items-center">
-                        {task.assigned_to ? (() => {
-                          const assigneeId = task.assigned_to;
-                          const profilePhoto = profilePhotos[assigneeId] || getProfilePhoto(assigneeId);
-                          return (
-                            <>
-                              <div className="w-6 h-6 sm:w-8 sm:h-8 rounded-full overflow-hidden border-2 border-gray-200 flex items-center justify-center flex-shrink-0 mr-2">
-                                {profilePhoto ? (
-                                  <img 
-                                    src={profilePhoto} 
-                                    alt={task.assignee?.name || 'User'}
-                                    className="w-full h-full object-cover"
-                                  />
-                                ) : (
-                                  <div className="w-full h-full bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center">
-                                    <svg className="w-3 h-3 sm:w-4 sm:h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-                                    </svg>
-                                  </div>
-                                )}
-                              </div>
-                              <span className="text-xs sm:text-sm text-gray-900 capitalize truncate">{task.assignee?.name || "-"}</span>
-                            </>
-                          );
-                        })() : (
-                          <>
-                            <div className="w-6 h-6 sm:w-8 sm:h-8 bg-gray-200 rounded-full flex items-center justify-center mr-2 flex-shrink-0">
-                              <svg className="w-3 h-3 sm:w-4 sm:h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-                              </svg>
-                            </div>
-                            <span className="text-xs sm:text-sm text-gray-500">-</span>
-                          </>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-3 sm:px-4 lg:px-6 py-3 sm:py-4 whitespace-nowrap text-center">
-                      <div className="flex items-center justify-center space-x-1 sm:space-x-2">
-                        <button
-                          onClick={() => handleDetail(task)}
-                          className="bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white p-1.5 sm:p-2 lg:p-2.5 rounded-lg text-xs sm:text-sm font-medium transition-all duration-200 shadow-sm hover:shadow-md flex items-center justify-center"
-                          title="Lihat Detail Tugas"
-                        >
-                          <svg className="w-3 h-3 sm:w-4 sm:h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-                          </svg>
-                        </button>
-                        {(user && (user.role === 'admin' || (user as any).role === 'customer_service')) && (
-                        <button
-                          onClick={() => handleDelete(task.id)}
-                          className="bg-gradient-to-r from-yellow-500 to-yellow-600 hover:from-yellow-600 hover:to-yellow-700 text-white p-1.5 sm:p-2 lg:p-2.5 rounded-lg text-xs sm:text-sm font-medium transition-all duration-200 shadow-sm hover:shadow-md flex items-center justify-center"
-                          title="Hapus Tugas"
-                        >
-                          <svg className="w-3 h-3 sm:w-4 sm:h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                          </svg>
-                        </button>
-                        )}
-                        {user && user.id === task.assigned_to && task.status !== 'done' && (
-                        <button
-                          onClick={() => markDone(task)}
-                          className="bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-600 hover:to-emerald-700 text-white p-1.5 sm:p-2 lg:p-2.5 rounded-lg text-xs sm:text-sm font-medium transition-all duration-200 shadow-sm hover:shadow-md flex items-center justify-center"
-                          title="Tandai Selesai"
-                        >
-                          <svg className="w-3 h-3 sm:w-4 sm:h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                          </svg>
-                        </button>
-                        )}
+                        <p className="text-sm sm:text-base lg:text-lg text-gray-500">Belum ada tugas</p>
+                        <p className="text-xs sm:text-sm text-gray-400 px-4">Klik "Tambahkan Tugas" untuk membuat tugas pertama</p>
                       </div>
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
+                ) : (
+                  tasks.map((task, index) => (
+                    <tr key={task.id} className={`hover:bg-gray-50 transition-colors ${index % 2 === 0 ? 'bg-white' : 'bg-gray-25'}`}>
+                      <td className="px-3 sm:px-4 lg:px-6 py-3 sm:py-4">
+                        <div className="flex items-center min-w-0">
+                          <div className="w-6 h-6 sm:w-8 sm:h-8 bg-gradient-to-br from-blue-500 to-blue-600 rounded-lg flex items-center justify-center mr-2 sm:mr-3 flex-shrink-0">
+                            <svg className="w-3 h-3 sm:w-4 sm:h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                            </svg>
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs sm:text-sm font-medium text-gray-900 truncate">{task.title}</div>
+                            <div className="text-xs text-gray-500">ID: {task.id}</div>
+                            <div className="sm:hidden mt-1">
+                              <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${task.category === 'Company Profil' ? 'bg-purple-100 text-purple-800 border-purple-200' :
+                                  task.category === 'Web Design' ? 'bg-blue-100 text-blue-800 border-blue-200' :
+                                    task.category === 'SMM' ? 'bg-pink-100 text-pink-800 border-pink-200' :
+                                      task.category === 'Logo' ? 'bg-orange-100 text-orange-800 border-orange-200' :
+                                        'bg-gray-100 text-gray-800 border-gray-200'
+                                }`}>
+                                {task.category || 'Tidak ada'}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-3 sm:px-4 lg:px-6 py-3 sm:py-4 whitespace-nowrap hidden sm:table-cell">
+                        <span className={`inline-flex items-center px-2 sm:px-3 py-1 rounded-full text-xs font-medium border ${task.category === 'Company Profil' ? 'bg-purple-100 text-purple-800 border-purple-200' :
+                            task.category === 'Web Design' ? 'bg-blue-100 text-blue-800 border-blue-200' :
+                              task.category === 'SMM' ? 'bg-pink-100 text-pink-800 border-pink-200' :
+                                task.category === 'Logo' ? 'bg-orange-100 text-orange-800 border-orange-200' :
+                                  'bg-gray-100 text-gray-800 border-gray-200'
+                          }`}>
+                          {task.category || 'Tidak ada'}
+                        </span>
+                      </td>
+                      <td className="px-3 sm:px-4 lg:px-6 py-3 sm:py-4 whitespace-nowrap hidden md:table-cell">
+                        <span className="inline-flex items-center px-2 sm:px-3 py-1 rounded-full text-xs font-medium bg-gradient-to-r from-yellow-100 to-yellow-200 text-yellow-800 border border-yellow-300">
+                          {task.paket || 'Belum ditentukan'}
+                        </span>
+                      </td>
+                      <td className="px-3 sm:px-4 lg:px-6 py-3 sm:py-4 whitespace-nowrap hidden lg:table-cell">
+                        <div className="flex items-center">
+                          {task.assigned_to ? (() => {
+                            const assigneeId = task.assigned_to;
+                            const profilePhoto = profilePhotos[assigneeId] || getProfilePhoto(assigneeId);
+                            return (
+                              <>
+                                <div className="w-6 h-6 sm:w-8 sm:h-8 rounded-full overflow-hidden border-2 border-gray-200 flex items-center justify-center flex-shrink-0 mr-2">
+                                  {profilePhoto ? (
+                                    <img
+                                      src={profilePhoto}
+                                      alt={task.assignee?.name || 'User'}
+                                      className="w-full h-full object-cover"
+                                    />
+                                  ) : (
+                                    <div className="w-full h-full bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center">
+                                      <svg className="w-3 h-3 sm:w-4 sm:h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                                      </svg>
+                                    </div>
+                                  )}
+                                </div>
+                                <span className="text-xs sm:text-sm text-gray-900 capitalize truncate">{task.assignee?.name || "-"}</span>
+                              </>
+                            );
+                          })() : (
+                            <>
+                              <div className="w-6 h-6 sm:w-8 sm:h-8 bg-gray-200 rounded-full flex items-center justify-center mr-2 flex-shrink-0">
+                                <svg className="w-3 h-3 sm:w-4 sm:h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                                </svg>
+                              </div>
+                              <span className="text-xs sm:text-sm text-gray-500">-</span>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-3 sm:px-4 lg:px-6 py-3 sm:py-4 whitespace-nowrap text-center">
+                        <div className="flex items-center justify-center space-x-1 sm:space-x-2">
+                          <button
+                            onClick={() => handleDetail(task)}
+                            className="bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white p-1.5 sm:p-2 lg:p-2.5 rounded-lg text-xs sm:text-sm font-medium transition-all duration-200 shadow-sm hover:shadow-md flex items-center justify-center"
+                            title="Lihat Detail Tugas"
+                          >
+                            <svg className="w-3 h-3 sm:w-4 sm:h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                            </svg>
+                          </button>
+                          {(user && (user.role === 'admin' || (user as any).role === 'customer_service')) && (
+                            <button
+                              onClick={() => handleDelete(task.id)}
+                              className="bg-gradient-to-r from-yellow-500 to-yellow-600 hover:from-yellow-600 hover:to-yellow-700 text-white p-1.5 sm:p-2 lg:p-2.5 rounded-lg text-xs sm:text-sm font-medium transition-all duration-200 shadow-sm hover:shadow-md flex items-center justify-center"
+                              title="Hapus Tugas"
+                            >
+                              <svg className="w-3 h-3 sm:w-4 sm:h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                              </svg>
+                            </button>
+                          )}
+                          {user && user.id === task.assigned_to && task.status !== 'done' && (
+                            <button
+                              onClick={() => markDone(task)}
+                              className="bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-600 hover:to-emerald-700 text-white p-1.5 sm:p-2 lg:p-2.5 rounded-lg text-xs sm:text-sm font-medium transition-all duration-200 shadow-sm hover:shadow-md flex items-center justify-center"
+                              title="Tandai Selesai"
+                            >
+                              <svg className="w-3 h-3 sm:w-4 sm:h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                              </svg>
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
             </table>
           </div>
         </div>
@@ -925,24 +934,23 @@ const TaskTable = () => {
               <span className="hidden sm:inline">Sebelumnya</span>
               <span className="sm:hidden">Prev</span>
             </button>
-            
+
             <div className="flex items-center space-x-1 overflow-x-auto">
               {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => (
                 <button
                   key={page}
                   onClick={() => loadTasks(page, searchTerm)}
                   disabled={loading}
-                  className={`px-2 sm:px-3 py-1.5 sm:py-2 text-xs sm:text-sm font-medium rounded-lg ${
-                    currentPage === page
+                  className={`px-2 sm:px-3 py-1.5 sm:py-2 text-xs sm:text-sm font-medium rounded-lg ${currentPage === page
                       ? 'bg-blue-600 text-white'
                       : 'text-gray-700 bg-white border border-gray-300 hover:bg-gray-50'
-                  } disabled:opacity-50 disabled:cursor-not-allowed`}
+                    } disabled:opacity-50 disabled:cursor-not-allowed`}
                 >
                   {page}
                 </button>
               ))}
             </div>
-            
+
             <button
               onClick={() => loadTasks(currentPage + 1, searchTerm)}
               disabled={currentPage === totalPages || loading}
@@ -992,340 +1000,337 @@ const TaskTable = () => {
             {/* Modal Content */}
             <div className="p-6">
 
-            {isEditing ? (
-              <form onSubmit={handleSubmit} className="space-y-6">
-                <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-2">Judul Tugas</label>
-                  <input
-                    type="text"
-                    placeholder="Masukkan judul tugas"
-                    className="w-full px-4 py-3 border border-gray-200 rounded-xl text-black placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
-                    value={form.title}
-                    onChange={(e) => setForm({ ...form, title: e.target.value })}
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-2">Deskripsi</label>
-                  <TinyMCE
-                    value={form.description}
-                    onChange={(content) => setForm({ ...form, description: content })}
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {isEditing ? (
+                <form onSubmit={handleSubmit} className="space-y-6">
                   <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-2">Tanggal Jatuh Tempo</label>
+                    <label className="block text-sm font-semibold text-gray-700 mb-2">Judul Tugas</label>
                     <input
-                      type="date"
-                      className="w-full px-4 py-3 border border-gray-200 rounded-xl text-black focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
-                      value={form.due_date}
-                      onChange={(e) => setForm({ ...form, due_date: e.target.value })}
+                      type="text"
+                      placeholder="Masukkan judul tugas"
+                      className="w-full px-4 py-3 border border-gray-200 rounded-xl text-black placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
+                      value={form.title}
+                      onChange={(e) => setForm({ ...form, title: e.target.value })}
                       required
                     />
                   </div>
 
                   <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-2">Status</label>
-                    <select
-                      className="w-full px-4 py-3 border border-gray-200 rounded-xl text-black focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
-                      value={form.status}
-                      onChange={(e) => setForm({ ...form, status: e.target.value })}
-                    >
-                      <option value="todo">Belum Dikerjakan</option>
-                      <option value="in_progress">Sedang Dalam Proses</option>
-                      <option value="done">Selesai</option>
-                    </select>
+                    <label className="block text-sm font-semibold text-gray-700 mb-2">Deskripsi</label>
+                    <TinyMCE
+                      value={form.description}
+                      onChange={(content) => setForm({ ...form, description: content })}
+                    />
                   </div>
-                </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-2">Paket</label>
-                    {user && (user.role === 'admin' || (user as any).role === 'customer_service') ? (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-sm font-semibold text-gray-700 mb-2">Tanggal Jatuh Tempo</label>
+                      <input
+                        type="date"
+                        className="w-full px-4 py-3 border border-gray-200 rounded-xl text-black focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
+                        value={form.due_date}
+                        onChange={(e) => setForm({ ...form, due_date: e.target.value })}
+                        required
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-sm font-semibold text-gray-700 mb-2">Status</label>
                       <select
                         className="w-full px-4 py-3 border border-gray-200 rounded-xl text-black focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
-                        value={form.paket}
-                        onChange={(e) => setForm({ ...form, paket: e.target.value })}
-                        required
+                        value={form.status}
+                        onChange={(e) => setForm({ ...form, status: e.target.value })}
                       >
-                        <option value="">Pilih Paket</option>
-                        <option value="startup">Startup</option>
-                        <option value="business">Business</option>
-                        <option value="enterprise">Enterprise</option>
-                        <option value="elite">Elite</option>
-                        <option value="custom">Custom</option>
+                        <option value="todo">Belum Dikerjakan</option>
+                        <option value="in_progress">Sedang Dalam Proses</option>
+                        <option value="done">Selesai</option>
                       </select>
-                    ) : (
-                      <div className="w-full px-4 py-3 border border-gray-200 rounded-xl bg-gray-50 text-gray-600">
-                        {form.paket === 'startup' ? 'Startup' :
-                         form.paket === 'business' ? 'Business' :
-                         form.paket === 'enterprise' ? 'Enterprise' :
-                         form.paket === 'elite' ? 'Elite' :
-                         form.paket === 'custom' ? 'Custom' : 'Tidak ada paket'}
-                      </div>
-                    )}
+                    </div>
                   </div>
 
-                  <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-2">Kategori</label>
-                    {user && (user.role === 'admin' || (user as any).role === 'customer_service') ? (
-                      <select
-                        className="w-full px-4 py-3 border border-gray-200 rounded-xl text-black focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
-                        value={form.category}
-                        onChange={(e) => setForm({ ...form, category: e.target.value })}
-                        required
-                      >
-                        <option value="">Pilih Kategori</option>
-                        <option value="Company Profil">Company Profil</option>
-                        <option value="Web Design">Web Design</option>
-                        <option value="SMM">SMM</option>
-                        <option value="Logo">Logo</option>
-                      </select>
-                    ) : (
-                      <div className="w-full px-4 py-3 border border-gray-200 rounded-xl bg-gray-50 text-gray-600">
-                        {form.category || 'Tidak ada kategori'}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-2">Pengguna yang Ditugaskan</label>
-                    {user && (user.role === 'admin' || (user as any).role === 'customer_service') ? (
-                      <div className="relative">
-                        <button
-                          type="button"
-                          onClick={() => setShowAssigneeDropdown(!showAssigneeDropdown)}
-                          className="w-full px-4 py-3 border border-gray-200 rounded-xl text-black bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all flex items-center justify-between"
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-sm font-semibold text-gray-700 mb-2">Paket</label>
+                      {user && (user.role === 'admin' || (user as any).role === 'customer_service') ? (
+                        <select
+                          className="w-full px-4 py-3 border border-gray-200 rounded-xl text-black focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
+                          value={form.paket}
+                          onChange={(e) => setForm({ ...form, paket: e.target.value })}
+                          required
                         >
-                          <div className="flex items-center space-x-2">
-                            {form.assigned_to ? (() => {
-                              const selectedAssignee = assignees.find(u => u.id === form.assigned_to);
-                              const profilePhoto = selectedAssignee ? (profilePhotos[selectedAssignee.id] || getProfilePhoto(selectedAssignee.id)) : null;
-                              return (
-                                <>
-                                  <div className="w-6 h-6 rounded-full overflow-hidden border border-gray-200 flex items-center justify-center flex-shrink-0">
-                                    {profilePhoto ? (
-                                      <img 
-                                        src={profilePhoto} 
-                                        alt={selectedAssignee?.name || 'User'}
-                                        className="w-full h-full object-cover"
-                                      />
-                                    ) : (
-                                      <div className="w-full h-full bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center">
-                                        <svg className="w-3 h-3 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-                                        </svg>
-                                      </div>
-                                    )}
-                                  </div>
-                                  <span>{selectedAssignee?.name || 'Pilih User'}</span>
-                                </>
-                              );
-                            })() : (
-                              <span className="text-gray-500">Pilih User</span>
-                            )}
-                          </div>
-                          <svg className={`w-5 h-5 text-gray-400 transition-transform ${showAssigneeDropdown ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                          </svg>
-                        </button>
-                        {showAssigneeDropdown && (
-                          <>
-                            <div 
-                              className="fixed inset-0 z-10" 
-                              onClick={() => setShowAssigneeDropdown(false)}
-                            />
-                            <div 
-                              className="absolute z-20 w-full mt-2 bg-white border border-gray-200 rounded-xl shadow-lg max-h-60 overflow-y-auto"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              <div className="p-2">
-                                {/* Header */}
-                                <div className="px-3 py-2 bg-blue-600 text-white font-semibold text-sm mb-2 rounded-lg sticky top-0 z-10">
-                                  PENGGUNA YANG DITU
-                                </div>
-                                
-                                {/* Option: Tidak ada pengguna */}
-                                <div 
-                                  className="px-3 py-2 hover:bg-gray-100 rounded-lg cursor-pointer flex items-center space-x-2 mb-1"
-                                  onClick={() => {
-                                    setForm({ ...form, assigned_to: undefined });
-                                    setShowAssigneeDropdown(false);
-                                  }}
-                                >
-                                  <div className="w-6 h-6 bg-gray-200 rounded-full flex items-center justify-center flex-shrink-0">
-                                    <svg className="w-3 h-3 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                                    </svg>
-                                  </div>
-                                  <span className="text-sm text-gray-500">Tidak ada pengguna</span>
-                                </div>
-                                
-                                {/* List of assignees */}
-                                {assignees.map(u => {
-                                  const profilePhoto = profilePhotos[u.id] || getProfilePhoto(u.id);
-                                  return (
-                                    <div
-                                      key={u.id}
-                                      className={`px-3 py-2 hover:bg-gray-100 rounded-lg cursor-pointer flex items-center space-x-2 ${
-                                        form.assigned_to === u.id ? 'bg-blue-50' : ''
-                                      }`}
-                                      onClick={() => {
-                                        setForm({ ...form, assigned_to: u.id });
-                                        setShowAssigneeDropdown(false);
-                                      }}
-                                    >
-                                      <div className="w-8 h-8 rounded-full overflow-hidden border-2 border-gray-200 flex items-center justify-center flex-shrink-0">
-                                        {profilePhoto ? (
-                                          <img 
-                                            src={profilePhoto} 
-                                            alt={u.name}
-                                            className="w-full h-full object-cover"
-                                          />
-                                        ) : (
-                                          <div className="w-full h-full bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center">
-                                            <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-                                            </svg>
-                                          </div>
-                                        )}
-                                      </div>
-                                      <div className="flex-1 min-w-0">
-                                        <div className="text-sm font-medium text-gray-900 truncate">{u.name}</div>
-                                        <div className="text-xs text-gray-500 capitalize">{u.role}</div>
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          </>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="w-full px-4 py-3 border border-gray-200 rounded-xl bg-gray-50 text-gray-600 flex items-center space-x-2">
-                        {form.assigned_to ? (() => {
-                          const selectedAssignee = assignees.find(u => u.id === form.assigned_to);
-                          const profilePhoto = selectedAssignee ? (profilePhotos[selectedAssignee.id] || getProfilePhoto(selectedAssignee.id)) : null;
-                          return (
-                            <>
-                              <div className="w-6 h-6 rounded-full overflow-hidden border border-gray-200 flex items-center justify-center flex-shrink-0">
-                                {profilePhoto ? (
-                                  <img 
-                                    src={profilePhoto} 
-                                    alt={selectedAssignee?.name || 'User'}
-                                    className="w-full h-full object-cover"
-                                  />
-                                ) : (
-                                  <div className="w-full h-full bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center">
-                                    <svg className="w-3 h-3 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-                                    </svg>
-                                  </div>
-                                )}
-                              </div>
-                              <span>{selectedAssignee?.name || 'User tidak ditemukan'}</span>
-                            </>
-                          );
-                        })() : (
-                          <span>Tidak ada pengguna yang ditugaskan</span>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex justify-end space-x-3 pt-4 border-t border-gray-100">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsModalOpen(false);
-                      setShowAssigneeDropdown(false);
-                    }}
-                    className="px-6 py-3 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl transition-colors"
-                  >
-                    Batal
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-6 py-3 bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white rounded-xl transition-all duration-200 shadow-lg hover:shadow-xl flex items-center space-x-2"
-                  >
-                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                    </svg>
-                    <span>Simpan</span>
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <div className="space-y-6">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  <div className="space-y-4">
-                    <div>
-                      <label className="block text-sm font-semibold text-gray-500 mb-1">Judul</label>
-                      <p className="text-lg font-medium text-gray-900">{form.title}</p>
-                    </div>
-                    <div>
-                      <label className="block text-sm font-semibold text-gray-500 mb-1">Tanggal Jatuh Tempo</label>
-                      <p className="text-gray-900">{form.due_date}</p>
-                    </div>
-                    <div>
-                      <label className="block text-sm font-semibold text-gray-500 mb-1">Status</label>
-                      <span className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-medium ${
-                        form.status === 'done' ? 'bg-green-100 text-green-800' :
-                        form.status === 'in_progress' ? 'bg-blue-100 text-blue-800' :
-                        'bg-yellow-100 text-yellow-800'
-                      }`}>
-                        {form.status === 'done' ? 'Selesai' :
-                         form.status === 'in_progress' ? 'Sedang Dalam Proses' :
-                         'Belum Dikerjakan'}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="space-y-4">
-                    <div>
-                      <label className="block text-sm font-semibold text-gray-500 mb-1">Paket</label>
-                      <span className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-emerald-100 text-emerald-800">
-                        {form.paket}
-                      </span>
-                    </div>
-                    <div>
-                      <label className="block text-sm font-semibold text-gray-500 mb-1">Kategori</label>
-                      <span className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-medium ${
-                        form.category === 'Company Profil' ? 'bg-purple-100 text-purple-800 border border-purple-200' :
-                        form.category === 'Web Design' ? 'bg-blue-100 text-blue-800 border border-blue-200' :
-                        form.category === 'SMM' ? 'bg-pink-100 text-pink-800 border border-pink-200' :
-                        form.category === 'Logo' ? 'bg-orange-100 text-orange-800 border border-orange-200' :
-                        'bg-gray-100 text-gray-800 border border-gray-200'
-                      }`}>
-                        {form.category || 'Tidak ada'}
-                      </span>
-                    </div>
-                    <div>
-                      <label className="block text-sm font-semibold text-gray-500 mb-1">Pengguna yang Ditugaskan</label>
-                      <div className="flex items-center">
-                        <div className="w-6 h-6 bg-gradient-to-br from-purple-500 to-pink-600 rounded-full flex items-center justify-center mr-2">
-                          <svg className="w-3 h-3 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-                          </svg>
+                          <option value="">Pilih Paket</option>
+                          <option value="startup">Startup</option>
+                          <option value="business">Business</option>
+                          <option value="enterprise">Enterprise</option>
+                          <option value="elite">Elite</option>
+                          <option value="custom">Custom</option>
+                        </select>
+                      ) : (
+                        <div className="w-full px-4 py-3 border border-gray-200 rounded-xl bg-gray-50 text-gray-600">
+                          {form.paket === 'startup' ? 'Startup' :
+                            form.paket === 'business' ? 'Business' :
+                              form.paket === 'enterprise' ? 'Enterprise' :
+                                form.paket === 'elite' ? 'Elite' :
+                                  form.paket === 'custom' ? 'Custom' : 'Tidak ada paket'}
                         </div>
-                        <span className="text-gray-900 capitalize">{form.assignedUserId}</span>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="block text-sm font-semibold text-gray-700 mb-2">Kategori</label>
+                      {user && (user.role === 'admin' || (user as any).role === 'customer_service') ? (
+                        <select
+                          className="w-full px-4 py-3 border border-gray-200 rounded-xl text-black focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
+                          value={form.category}
+                          onChange={(e) => setForm({ ...form, category: e.target.value })}
+                          required
+                        >
+                          <option value="">Pilih Kategori</option>
+                          <option value="Company Profil">Company Profil</option>
+                          <option value="Web Design">Web Design</option>
+                          <option value="SMM">SMM</option>
+                          <option value="Logo">Logo</option>
+                        </select>
+                      ) : (
+                        <div className="w-full px-4 py-3 border border-gray-200 rounded-xl bg-gray-50 text-gray-600">
+                          {form.category || 'Tidak ada kategori'}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-sm font-semibold text-gray-700 mb-2">Pengguna yang Ditugaskan</label>
+                      {user && (user.role === 'admin' || (user as any).role === 'customer_service') ? (
+                        <div className="relative">
+                          <button
+                            type="button"
+                            onClick={() => setShowAssigneeDropdown(!showAssigneeDropdown)}
+                            className="w-full px-4 py-3 border border-gray-200 rounded-xl text-black bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all flex items-center justify-between"
+                          >
+                            <div className="flex items-center space-x-2">
+                              {form.assigned_to ? (() => {
+                                const selectedAssignee = assignees.find(u => u.id === form.assigned_to);
+                                const profilePhoto = selectedAssignee ? (profilePhotos[selectedAssignee.id] || getProfilePhoto(selectedAssignee.id)) : null;
+                                return (
+                                  <>
+                                    <div className="w-6 h-6 rounded-full overflow-hidden border border-gray-200 flex items-center justify-center flex-shrink-0">
+                                      {profilePhoto ? (
+                                        <img
+                                          src={profilePhoto}
+                                          alt={selectedAssignee?.name || 'User'}
+                                          className="w-full h-full object-cover"
+                                        />
+                                      ) : (
+                                        <div className="w-full h-full bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center">
+                                          <svg className="w-3 h-3 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                                          </svg>
+                                        </div>
+                                      )}
+                                    </div>
+                                    <span>{selectedAssignee?.name || 'Pilih User'}</span>
+                                  </>
+                                );
+                              })() : (
+                                <span className="text-gray-500">Pilih User</span>
+                              )}
+                            </div>
+                            <svg className={`w-5 h-5 text-gray-400 transition-transform ${showAssigneeDropdown ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                            </svg>
+                          </button>
+                          {showAssigneeDropdown && (
+                            <>
+                              <div
+                                className="fixed inset-0 z-10"
+                                onClick={() => setShowAssigneeDropdown(false)}
+                              />
+                              <div
+                                className="absolute z-20 w-full mt-2 bg-white border border-gray-200 rounded-xl shadow-lg max-h-60 overflow-y-auto"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <div className="p-2">
+                                  {/* Header */}
+                                  <div className="px-3 py-2 bg-blue-600 text-white font-semibold text-sm mb-2 rounded-lg sticky top-0 z-10">
+                                    PENGGUNA YANG DITU
+                                  </div>
+
+                                  {/* Option: Tidak ada pengguna */}
+                                  <div
+                                    className="px-3 py-2 hover:bg-gray-100 rounded-lg cursor-pointer flex items-center space-x-2 mb-1"
+                                    onClick={() => {
+                                      setForm({ ...form, assigned_to: undefined });
+                                      setShowAssigneeDropdown(false);
+                                    }}
+                                  >
+                                    <div className="w-6 h-6 bg-gray-200 rounded-full flex items-center justify-center flex-shrink-0">
+                                      <svg className="w-3 h-3 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                                      </svg>
+                                    </div>
+                                    <span className="text-sm text-gray-500">Tidak ada pengguna</span>
+                                  </div>
+
+                                  {/* List of assignees */}
+                                  {assignees.map(u => {
+                                    const profilePhoto = profilePhotos[u.id] || getProfilePhoto(u.id);
+                                    return (
+                                      <div
+                                        key={u.id}
+                                        className={`px-3 py-2 hover:bg-gray-100 rounded-lg cursor-pointer flex items-center space-x-2 ${form.assigned_to === u.id ? 'bg-blue-50' : ''
+                                          }`}
+                                        onClick={() => {
+                                          setForm({ ...form, assigned_to: u.id });
+                                          setShowAssigneeDropdown(false);
+                                        }}
+                                      >
+                                        <div className="w-8 h-8 rounded-full overflow-hidden border-2 border-gray-200 flex items-center justify-center flex-shrink-0">
+                                          {profilePhoto ? (
+                                            <img
+                                              src={profilePhoto}
+                                              alt={u.name}
+                                              className="w-full h-full object-cover"
+                                            />
+                                          ) : (
+                                            <div className="w-full h-full bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center">
+                                              <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                                              </svg>
+                                            </div>
+                                          )}
+                                        </div>
+                                        <div className="flex-1 min-w-0">
+                                          <div className="text-sm font-medium text-gray-900 truncate">{u.name}</div>
+                                          <div className="text-xs text-gray-500 capitalize">{u.role}</div>
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="w-full px-4 py-3 border border-gray-200 rounded-xl bg-gray-50 text-gray-600 flex items-center space-x-2">
+                          {form.assigned_to ? (() => {
+                            const selectedAssignee = assignees.find(u => u.id === form.assigned_to);
+                            const profilePhoto = selectedAssignee ? (profilePhotos[selectedAssignee.id] || getProfilePhoto(selectedAssignee.id)) : null;
+                            return (
+                              <>
+                                <div className="w-6 h-6 rounded-full overflow-hidden border border-gray-200 flex items-center justify-center flex-shrink-0">
+                                  {profilePhoto ? (
+                                    <img
+                                      src={profilePhoto}
+                                      alt={selectedAssignee?.name || 'User'}
+                                      className="w-full h-full object-cover"
+                                    />
+                                  ) : (
+                                    <div className="w-full h-full bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center">
+                                      <svg className="w-3 h-3 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                                      </svg>
+                                    </div>
+                                  )}
+                                </div>
+                                <span>{selectedAssignee?.name || 'User tidak ditemukan'}</span>
+                              </>
+                            );
+                          })() : (
+                            <span>Tidak ada pengguna yang ditugaskan</span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end space-x-3 pt-4 border-t border-gray-100">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsModalOpen(false);
+                        setShowAssigneeDropdown(false);
+                      }}
+                      className="px-6 py-3 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl transition-colors"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-6 py-3 bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white rounded-xl transition-all duration-200 shadow-lg hover:shadow-xl flex items-center space-x-2"
+                    >
+                      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                      </svg>
+                      <span>Simpan</span>
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <div className="space-y-6">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div className="space-y-4">
+                      <div>
+                        <label className="block text-sm font-semibold text-gray-500 mb-1">Judul</label>
+                        <p className="text-lg font-medium text-gray-900">{form.title}</p>
+                      </div>
+                      <div>
+                        <label className="block text-sm font-semibold text-gray-500 mb-1">Tanggal Jatuh Tempo</label>
+                        <p className="text-gray-900">{form.due_date}</p>
+                      </div>
+                      <div>
+                        <label className="block text-sm font-semibold text-gray-500 mb-1">Status</label>
+                        <span className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-medium ${form.status === 'done' ? 'bg-green-100 text-green-800' :
+                            form.status === 'in_progress' ? 'bg-blue-100 text-blue-800' :
+                              'bg-yellow-100 text-yellow-800'
+                          }`}>
+                          {form.status === 'done' ? 'Selesai' :
+                            form.status === 'in_progress' ? 'Sedang Dalam Proses' :
+                              'Belum Dikerjakan'}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="space-y-4">
+                      <div>
+                        <label className="block text-sm font-semibold text-gray-500 mb-1">Paket</label>
+                        <span className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-emerald-100 text-emerald-800">
+                          {form.paket}
+                        </span>
+                      </div>
+                      <div>
+                        <label className="block text-sm font-semibold text-gray-500 mb-1">Kategori</label>
+                        <span className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-medium ${form.category === 'Company Profil' ? 'bg-purple-100 text-purple-800 border border-purple-200' :
+                            form.category === 'Web Design' ? 'bg-blue-100 text-blue-800 border border-blue-200' :
+                              form.category === 'SMM' ? 'bg-pink-100 text-pink-800 border border-pink-200' :
+                                form.category === 'Logo' ? 'bg-orange-100 text-orange-800 border border-orange-200' :
+                                  'bg-gray-100 text-gray-800 border border-gray-200'
+                          }`}>
+                          {form.category || 'Tidak ada'}
+                        </span>
+                      </div>
+                      <div>
+                        <label className="block text-sm font-semibold text-gray-500 mb-1">Pengguna yang Ditugaskan</label>
+                        <div className="flex items-center">
+                          <div className="w-6 h-6 bg-gradient-to-br from-purple-500 to-pink-600 rounded-full flex items-center justify-center mr-2">
+                            <svg className="w-3 h-3 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                            </svg>
+                          </div>
+                          <span className="text-gray-900 capitalize">{form.assignedUserId}</span>
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
 
-                <div>
-                  <label className="block text-sm font-semibold text-gray-500 mb-2">Deskripsi</label>
+                  <div>
+                    <label className="block text-sm font-semibold text-gray-500 mb-2">Deskripsi</label>
                     <div className="bg-gray-50 rounded-xl p-4 border border-gray-200 modal-content">
                       <div
                         className="prose prose-sm max-w-none text-gray-700 description-content"
-                        dangerouslySetInnerHTML={{ 
-                          __html: convertUrlsToLinks(form.description || 'Tidak ada deskripsi') 
+                        dangerouslySetInnerHTML={{
+                          __html: convertUrlsToLinks(form.description || 'Tidak ada deskripsi')
                         }}
                         onClick={(e) => {
                           const target = e.target as HTMLElement;
@@ -1348,21 +1353,21 @@ const TaskTable = () => {
                         }}
                       />
                     </div>
-                </div>
+                  </div>
 
-                <div className="flex justify-end space-x-3 pt-4 border-t border-gray-100">
-                  <button
-                    onClick={() => handleEditToggle(editTask)}
-                    className="px-6 py-3 bg-gradient-to-r from-yellow-500 to-yellow-600 hover:from-yellow-600 hover:to-yellow-700 text-white rounded-xl transition-all duration-200 shadow-lg hover:shadow-xl flex items-center space-x-2"
-                  >
-                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-                    </svg>
-                    <span>Edit</span>
-                  </button>
+                  <div className="flex justify-end space-x-3 pt-4 border-t border-gray-100">
+                    <button
+                      onClick={() => handleEditToggle(editTask)}
+                      className="px-6 py-3 bg-gradient-to-r from-yellow-500 to-yellow-600 hover:from-yellow-600 hover:to-yellow-700 text-white rounded-xl transition-all duration-200 shadow-lg hover:shadow-xl flex items-center space-x-2"
+                    >
+                      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                      </svg>
+                      <span>Edit</span>
+                    </button>
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
             </div>
           </div>
         </div>

@@ -11,21 +11,28 @@ class Project extends Model
 
     protected $fillable = [
         'name',
-        'client_id',
+        'client_id', // User ID (for backward compatibility)
+        'client_table_id', // Client table ID (from clients table)
         'status',
         'start_date',
         'end_date',
         'description',
     ];
 
-    // Relasi: Client (User)
+    // Relasi: Client (User) - for backward compatibility
     public function client()
     {
         return $this->belongsTo(User::class, 'client_id');
     }
 
+    // Relasi: Client (from clients table)
+    public function clientData()
+    {
+        return $this->belongsTo(Client::class, 'client_table_id');
+    }
+
     public function users() {
-    return $this->belongsToMany(User::class);
+        return $this->belongsToMany(User::class);
     }
 
     // Relasi: Tasks

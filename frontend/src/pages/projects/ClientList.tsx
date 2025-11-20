@@ -16,13 +16,24 @@ const ClientList = () => {
   const [toastMessage, setToastMessage] = useState("");
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [clientToDelete, setClientToDelete] = useState<Client | null>(null);
-  
+  const [showCreateProjectModal, setShowCreateProjectModal] = useState(false);
+  const [selectedClientForProject, setSelectedClientForProject] = useState<Client | null>(null);
+  const [projectForm, setProjectForm] = useState({
+    name: '',
+    description: '',
+    start_date: '',
+    end_date: '',
+    assigned_to: undefined as number | undefined,
+  });
+
+  const [assignees, setAssignees] = useState<any[]>([]);
+
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalClients, setTotalClients] = useState(0);
   const [loading, setLoading] = useState(false);
-  
+
   // Search state
   const [searchTerm, setSearchTerm] = useState('');
   const [searchInput, setSearchInput] = useState('');
@@ -46,14 +57,32 @@ const ClientList = () => {
     deadline: "",
     dp: "",
     category: "",
+    created_at: "",
+    updated_at: "",
   });
 
   // Load clients with pagination and search
+  const mapApiClientToContext = (client: any): Client => ({
+    id: client.id,
+    company_name: client.company_name ?? client.companyName ?? '',
+    owner: client.owner ?? client.owner_name ?? client.ownerName ?? '',
+    phone: client.phone ?? '',
+    package: client.package ?? '',
+    deadline: client.deadline ?? '',
+    dp: client.dp ?? '',
+    category: client.category ?? '',
+    created_at: client.created_at ?? '',
+    updated_at: client.updated_at ?? '',
+  });
+
   const loadClients = async (page: number = 1, search: string = '') => {
     setLoading(true);
     try {
       const res = await getClients(page, 5, search);
-      setClients(res.data.data);
+      const mappedClients = Array.isArray(res.data.data)
+        ? res.data.data.map((client: any) => mapApiClientToContext(client))
+        : [];
+      setClients(mappedClients);
       setCurrentPage(res.data.current_page);
       setTotalPages(res.data.last_page);
       setTotalClients(res.data.total);
@@ -67,19 +96,19 @@ const ClientList = () => {
   // Handle search with debounce
   const handleSearchInput = (value: string) => {
     setSearchInput(value);
-    
+
     // Clear existing timeout
     if (searchTimeout) {
       clearTimeout(searchTimeout);
     }
-    
+
     // Set new timeout for debounced search
     const timeout = setTimeout(() => {
       setSearchTerm(value);
       setCurrentPage(1);
       loadClients(1, value);
     }, 500); // 500ms delay
-    
+
     setSearchTimeout(timeout);
   };
 
@@ -106,19 +135,30 @@ const ClientList = () => {
 
   useEffect(() => {
     loadClients(1);
+
+    // Load assignees (users) for assigning default task when creating project from client
+    axios
+      .get('/admin/users')
+      .then((res) => {
+        const users = Array.isArray(res.data) ? res.data : [];
+        setAssignees(users.filter((u: any) => u.role !== 'admin'));
+      })
+      .catch((err) => {
+        console.error('Error loading assignees for projects:', err);
+      });
   }, []);
 
   // Notifikasi untuk admin - track semua client baru dan update
   useEffect(() => {
     if (!user || user.role !== 'admin') return;
-    
+
     const getAdminKnownClientIds = () => {
       try {
         const stored = localStorage.getItem(`admin_known_client_ids_${user.id}`);
         if (stored) {
           return new Set<number>(JSON.parse(stored));
         }
-      } catch {}
+      } catch { }
       return new Set<number>();
     };
 
@@ -130,7 +170,7 @@ const ClientList = () => {
           const arr = JSON.parse(stored) as [number, any][];
           return new Map<number, any>(arr);
         }
-      } catch {}
+      } catch { }
       return new Map<number, any>();
     };
 
@@ -138,34 +178,34 @@ const ClientList = () => {
       if (!user) return;
       try {
         localStorage.setItem(`admin_known_client_ids_${user.id}`, JSON.stringify([...ids]));
-      } catch {}
+      } catch { }
     };
 
     const saveAdminClientVersions = (versions: Map<number, any>) => {
       if (!user) return;
       try {
         localStorage.setItem(`admin_client_versions_${user.id}`, JSON.stringify([...versions]));
-      } catch {}
+      } catch { }
     };
 
     const knownClientIds = getAdminKnownClientIds();
     const clientVersions = getAdminClientVersions();
     const current = new Set<number>();
     const newVersions = new Map<number, any>();
-    
+
     clients.forEach(c => {
       current.add(c.id);
-      
+
       // Cek client baru (admin perlu tahu semua client baru)
       if (!knownClientIds.has(c.id)) {
         addNotification(`Klien baru ditambahkan: "${c.company_name}" 📌`, '/clients');
       }
-      
+
       // Cek update client yang sudah ada
       const previousVersion = clientVersions.get(c.id);
       if (previousVersion) {
         // Cek apakah ada perubahan yang signifikan
-        const hasChanges = 
+        const hasChanges =
           previousVersion.company_name !== c.company_name ||
           previousVersion.owner !== c.owner ||
           previousVersion.phone !== c.phone ||
@@ -173,7 +213,7 @@ const ClientList = () => {
           previousVersion.deadline !== c.deadline ||
           previousVersion.dp !== c.dp ||
           previousVersion.category !== c.category;
-          
+
         if (hasChanges) {
           let changeMessage = '';
           if (previousVersion.company_name !== c.company_name) {
@@ -193,11 +233,11 @@ const ClientList = () => {
           } else {
             changeMessage = `Data klien "${c.company_name}" telah diperbarui`;
           }
-          
+
           addNotification(`${changeMessage} 🔄`, '/clients');
         }
       }
-      
+
       // Simpan versi client saat ini
       newVersions.set(c.id, {
         company_name: c.company_name,
@@ -209,7 +249,7 @@ const ClientList = () => {
         category: c.category
       });
     });
-    
+
     // Simpan data tracking ke localStorage
     saveAdminKnownClientIds(current);
     saveAdminClientVersions(newVersions);
@@ -226,6 +266,8 @@ const ClientList = () => {
       deadline: "",
       dp: "",
       category: "",
+      created_at: "",
+      updated_at: "",
     });
     setIsModalOpen(true);
   };
@@ -263,6 +305,61 @@ const ClientList = () => {
   const cancelDelete = () => {
     setShowDeleteConfirm(false);
     setClientToDelete(null);
+  };
+
+  const handleCreateProject = (client: Client) => {
+    setSelectedClientForProject(client);
+    setProjectForm({
+      name: `${client.company_name} - Project`,
+      description: '',
+      start_date: '',
+      end_date: client.deadline || '',
+      assigned_to: undefined,
+    });
+    setShowCreateProjectModal(true);
+  };
+
+  const handleSubmitProject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedClientForProject) return;
+
+    try {
+      // 1) Buat project terkait client
+      const projectRes = await axios.post('/projects', {
+        name: projectForm.name,
+        client_table_id: selectedClientForProject.id,
+        description: projectForm.description,
+        start_date: projectForm.start_date || null,
+        end_date: projectForm.end_date || null,
+        status: 'active',
+      });
+
+      const project = projectRes.data;
+
+      // 2) Otomatis buat satu task untuk project ini
+      //    Mengambil data paket, kategori, dan tenggat dari client
+      await axios.post('/tasks', {
+        project_id: project.id,
+        title: projectForm.name,
+        paket: selectedClientForProject.package,
+        category: selectedClientForProject.category,
+        assigned_to: projectForm.assigned_to || null,
+        description: projectForm.description,
+        status: 'todo',
+        due_date: selectedClientForProject.deadline,
+        priority: 'medium',
+      });
+
+      showToastNotification(
+        `Project dan tugas awal berhasil dibuat untuk ${selectedClientForProject.company_name}!`
+      );
+      setShowCreateProjectModal(false);
+      setSelectedClientForProject(null);
+      setProjectForm({ name: '', description: '', start_date: '', end_date: '', assigned_to: undefined });
+    } catch (error: any) {
+      console.error('Error creating project:', error);
+      alert(error.response?.data?.message || 'Gagal membuat project');
+    }
   };
 
   // Validasi tanggal deadline
@@ -361,6 +458,129 @@ const ClientList = () => {
             </svg>
           </div>
           <span className="font-medium">{toastMessage}</span>
+        </div>
+      )}
+
+      {/* Create Project Modal */}
+      {showCreateProjectModal && selectedClientForProject && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto">
+            <div className="p-6">
+              <div className="flex items-center justify-between mb-6">
+                <h3 className="text-xl font-bold text-gray-900 dark:text-white">
+                  Buat Project untuk {selectedClientForProject.company_name}
+                </h3>
+                <button
+                  onClick={() => {
+                    setShowCreateProjectModal(false);
+                    setSelectedClientForProject(null);
+                    setProjectForm({ name: '', description: '', start_date: '', end_date: '', assigned_to: undefined });
+                  }}
+                  className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+                >
+                  <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                </button>
+              </div>
+
+              <form onSubmit={handleSubmitProject} className="space-y-4">
+                <div>
+                  <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
+                    Nama Project
+                  </label>
+                  <input
+                    type="text"
+                    value={projectForm.name}
+                    onChange={(e) => setProjectForm({ ...projectForm, name: e.target.value })}
+                    className="w-full px-4 py-3 border border-gray-200 dark:border-gray-600 rounded-xl text-black dark:text-white bg-white dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
+                    Deskripsi
+                  </label>
+                  <textarea
+                    value={projectForm.description}
+                    onChange={(e) => setProjectForm({ ...projectForm, description: e.target.value })}
+                    className="w-full px-4 py-3 border border-gray-200 dark:border-gray-600 rounded-xl text-black dark:text-white bg-white dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    rows={4}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
+                      Tanggal Mulai
+                    </label>
+                    <input
+                      type="date"
+                      value={projectForm.start_date}
+                      onChange={(e) => setProjectForm({ ...projectForm, start_date: e.target.value })}
+                      className="w-full px-4 py-3 border border-gray-200 dark:border-gray-600 rounded-xl text-black dark:text-white bg-white dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
+                      Tanggal Selesai
+                    </label>
+                    <input
+                      type="date"
+                      value={projectForm.end_date}
+                      onChange={(e) => setProjectForm({ ...projectForm, end_date: e.target.value })}
+                      className="w-full px-4 py-3 border border-gray-200 dark:border-gray-600 rounded-xl text-black dark:text-white bg-white dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
+                    User yang Ditugaskan (Opsional)
+                  </label>
+                  <select
+                    value={projectForm.assigned_to || ''}
+                    onChange={(e) =>
+                      setProjectForm({
+                        ...projectForm,
+                        assigned_to: e.target.value ? Number(e.target.value) : undefined,
+                      })
+                    }
+                    className="w-full px-4 py-3 border border-gray-200 dark:border-gray-600 rounded-xl text-black dark:text-white bg-white dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    <option value="">Tanpa user khusus</option>
+                    {assignees.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.name} ({u.email})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex justify-end space-x-3 pt-4">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowCreateProjectModal(false);
+                      setSelectedClientForProject(null);
+                      setProjectForm({ name: '', description: '', start_date: '', end_date: '', assigned_to: undefined });
+                    }}
+                    className="px-6 py-3 bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 rounded-xl hover:bg-gray-300 dark:hover:bg-gray-600 transition-colors"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-6 py-3 bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white rounded-xl shadow-lg hover:shadow-xl transition-all"
+                  >
+                    Buat Project
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
         </div>
       )}
 
@@ -498,132 +718,139 @@ const ClientList = () => {
                   </th>
                 </tr>
               </thead>
-            <tbody className="bg-white dark:bg-gray-800 divide-y divide-gray-100 dark:divide-gray-700">
-              {loading ? (
-                <tr>
-                  <td colSpan={8} className="px-4 sm:px-6 py-8 sm:py-12 text-center">
-                    <div className="flex flex-col items-center space-y-3">
-                      <div className="w-6 h-6 sm:w-8 sm:h-8 border-4 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
-                      <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400">Memuat data klien...</p>
-                    </div>
-                  </td>
-                </tr>
-              ) : clients.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="px-4 sm:px-6 py-8 sm:py-12 text-center">
-                    <div className="flex flex-col items-center space-y-3">
-                      <div className="w-12 h-12 sm:w-16 sm:h-16 bg-gray-100 dark:bg-gray-700 rounded-full flex items-center justify-center">
-                        <svg className="w-6 h-6 sm:w-8 sm:h-8 text-gray-400 dark:text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
-                        </svg>
-                      </div>
-                      <p className="text-sm sm:text-base lg:text-lg text-gray-500 dark:text-gray-400">Belum ada klien</p>
-                      <p className="text-xs sm:text-sm text-gray-400 dark:text-gray-500 px-4">Klik "Tambahkan Klien" untuk menambah klien pertama</p>
-                    </div>
-                  </td>
-                </tr>
-              ) : (
-                clients.map((client, index) => (
-                  <tr key={client.id} className={`hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors ${index % 2 === 0 ? 'bg-white dark:bg-gray-800' : 'bg-gray-25 dark:bg-gray-800/50'}`}>
-                    <td className="px-3 sm:px-4 lg:px-6 py-3">
-                      <div className="flex items-center min-w-0">
-                        <div className="w-5 h-5 sm:w-6 sm:h-6 bg-gradient-to-br from-blue-500 to-blue-600 rounded-lg flex items-center justify-center mr-2 flex-shrink-0">
-                          <svg className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
-                          </svg>
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="text-xs sm:text-sm font-medium text-gray-900 dark:text-white truncate">{client.company_name}</div>
-                          <div className="text-xs text-gray-500 dark:text-gray-400">ID: {client.id}</div>
-                          <div className="sm:hidden mt-1 space-y-1">
-                            <div className="text-xs text-gray-600 dark:text-gray-400">Pemilik: {client.owner}</div>
-                            <div className="text-xs text-gray-600 dark:text-gray-400">Telp: {client.phone || 'Tidak ada'}</div>
-                          </div>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="px-3 sm:px-4 lg:px-6 py-3 whitespace-nowrap hidden sm:table-cell">
-                      <div className="flex items-center">
-                        <div className="w-5 h-5 bg-gradient-to-br from-white to-blue-100 rounded-full flex items-center justify-center mr-2 flex-shrink-0">
-                          <svg className="w-2.5 h-2.5 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-                          </svg>
-                        </div>
-                        <span className="text-xs sm:text-sm text-gray-900 dark:text-white truncate">{client.owner}</span>
-                      </div>
-                    </td>
-                    <td className="px-3 sm:px-4 lg:px-6 py-3 whitespace-nowrap hidden md:table-cell">
-                      <div className="flex items-center">
-                        <div className="w-5 h-5 bg-gradient-to-br from-blue-500 to-cyan-600 rounded-full flex items-center justify-center mr-2 flex-shrink-0">
-                          <svg className="w-2.5 h-2.5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
-                          </svg>
-                        </div>
-                        <span className="text-xs sm:text-sm text-gray-900 dark:text-white font-medium">{client.phone || 'Tidak ada'}</span>
-                      </div>
-                    </td>
-                    <td className="px-3 sm:px-4 lg:px-6 py-3 whitespace-nowrap hidden lg:table-cell">
-                      <span className="inline-flex items-center px-2 sm:px-3 py-1 rounded-full text-xs font-medium bg-gradient-to-r from-yellow-100 to-yellow-200 text-yellow-800 border border-yellow-300">
-                        {client.package}
-                      </span>
-                    </td>
-                    <td className="px-3 sm:px-4 lg:px-6 py-3 whitespace-nowrap hidden lg:table-cell">
-                      <div className="flex items-center">
-                        <div className="w-5 h-5 bg-gradient-to-br from-blue-500 to-blue-600 rounded-full flex items-center justify-center mr-2 flex-shrink-0">
-                          <svg className="w-2.5 h-2.5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                          </svg>
-                        </div>
-                        <span className="text-xs sm:text-sm text-gray-900 dark:text-white truncate">{client.deadline}</span>
-                      </div>
-                    </td>
-                    <td className="px-3 sm:px-4 lg:px-6 py-3 whitespace-nowrap hidden md:table-cell">
-                      <span className={`inline-flex items-center px-2 sm:px-3 py-1 rounded-full text-xs font-medium ${
-                        client.dp === 'paid' ? 'bg-green-100 text-green-800 border border-green-200' :
-                        client.dp === 'down-payment' ? 'bg-blue-100 text-blue-800 border border-blue-200' :
-                        client.dp.includes('termin') ? 'bg-yellow-100 text-yellow-800 border border-yellow-200' :
-                        'bg-red-100 text-red-800 border border-red-200'
-                      }`}>
-                        {client.dp}
-                      </span>
-                    </td>
-                    <td className="px-3 sm:px-4 lg:px-6 py-3 whitespace-nowrap hidden xl:table-cell">
-                      <span className={`inline-flex items-center px-2 sm:px-3 py-1 rounded-full text-xs font-medium ${
-                        client.category === 'Company Profil' ? 'bg-purple-100 text-purple-800 border border-purple-200' :
-                        client.category === 'Web Design' ? 'bg-blue-100 text-blue-800 border border-blue-200' :
-                        client.category === 'SMM' ? 'bg-pink-100 text-pink-800 border border-pink-200' :
-                        client.category === 'Logo' ? 'bg-orange-100 text-orange-800 border border-orange-200' :
-                        'bg-gray-100 text-gray-800 border border-gray-200'
-                      }`}>
-                        {client.category || 'Tidak ada'}
-                      </span>
-                    </td>
-                    <td className="px-2 sm:px-3 lg:px-6 py-3 text-center">
-                      <div className="flex items-center justify-center space-x-1">
-                        <button
-                          onClick={() => handleEdit(client)}
-                          className="bg-gradient-to-r from-yellow-500 to-yellow-600 hover:from-yellow-600 hover:to-yellow-700 text-white p-1.5 sm:p-2 rounded text-xs font-medium transition-all duration-200 shadow-sm hover:shadow-md flex items-center justify-center"
-                          title="Edit Klien"
-                        >
-                          <svg className="w-3 h-3 sm:w-4 sm:h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-                          </svg>
-                        </button>
-                        <button
-                          onClick={() => handleDelete(client.id)}
-                          className="bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white p-1.5 sm:p-2 rounded text-xs font-medium transition-all duration-200 shadow-sm hover:shadow-md flex items-center justify-center"
-                          title="Hapus Klien"
-                        >
-                          <svg className="w-3 h-3 sm:w-4 sm:h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                          </svg>
-                        </button>
+              <tbody className="bg-white dark:bg-gray-800 divide-y divide-gray-100 dark:divide-gray-700">
+                {loading ? (
+                  <tr>
+                    <td colSpan={8} className="px-4 sm:px-6 py-8 sm:py-12 text-center">
+                      <div className="flex flex-col items-center space-y-3">
+                        <div className="w-6 h-6 sm:w-8 sm:h-8 border-4 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
+                        <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400">Memuat data klien...</p>
                       </div>
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
+                ) : clients.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="px-4 sm:px-6 py-8 sm:py-12 text-center">
+                      <div className="flex flex-col items-center space-y-3">
+                        <div className="w-12 h-12 sm:w-16 sm:h-16 bg-gray-100 dark:bg-gray-700 rounded-full flex items-center justify-center">
+                          <svg className="w-6 h-6 sm:w-8 sm:h-8 text-gray-400 dark:text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
+                          </svg>
+                        </div>
+                        <p className="text-sm sm:text-base lg:text-lg text-gray-500 dark:text-gray-400">Belum ada klien</p>
+                        <p className="text-xs sm:text-sm text-gray-400 dark:text-gray-500 px-4">Klik "Tambahkan Klien" untuk menambah klien pertama</p>
+                      </div>
+                    </td>
+                  </tr>
+                ) : (
+                  clients.map((client, index) => (
+                    <tr key={client.id} className={`hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors ${index % 2 === 0 ? 'bg-white dark:bg-gray-800' : 'bg-gray-25 dark:bg-gray-800/50'}`}>
+                      <td className="px-3 sm:px-4 lg:px-6 py-3">
+                        <div className="flex items-center min-w-0">
+                          <div className="w-5 h-5 sm:w-6 sm:h-6 bg-gradient-to-br from-blue-500 to-blue-600 rounded-lg flex items-center justify-center mr-2 flex-shrink-0">
+                            <svg className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
+                            </svg>
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs sm:text-sm font-medium text-gray-900 dark:text-white truncate">{client.company_name}</div>
+                            <div className="text-xs text-gray-500 dark:text-gray-400">ID: {client.id}</div>
+                            <div className="sm:hidden mt-1 space-y-1">
+                              <div className="text-xs text-gray-600 dark:text-gray-400">Pemilik: {client.owner}</div>
+                              <div className="text-xs text-gray-600 dark:text-gray-400">Telp: {client.phone || 'Tidak ada'}</div>
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-3 sm:px-4 lg:px-6 py-3 whitespace-nowrap hidden sm:table-cell">
+                        <div className="flex items-center">
+                          <div className="w-5 h-5 bg-gradient-to-br from-white to-blue-100 rounded-full flex items-center justify-center mr-2 flex-shrink-0">
+                            <svg className="w-2.5 h-2.5 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                            </svg>
+                          </div>
+                          <span className="text-xs sm:text-sm text-gray-900 dark:text-white truncate">{client.owner}</span>
+                        </div>
+                      </td>
+                      <td className="px-3 sm:px-4 lg:px-6 py-3 whitespace-nowrap hidden md:table-cell">
+                        <div className="flex items-center">
+                          <div className="w-5 h-5 bg-gradient-to-br from-blue-500 to-cyan-600 rounded-full flex items-center justify-center mr-2 flex-shrink-0">
+                            <svg className="w-2.5 h-2.5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
+                            </svg>
+                          </div>
+                          <span className="text-xs sm:text-sm text-gray-900 dark:text-white font-medium">{client.phone || 'Tidak ada'}</span>
+                        </div>
+                      </td>
+                      <td className="px-3 sm:px-4 lg:px-6 py-3 whitespace-nowrap hidden lg:table-cell">
+                        <span className="inline-flex items-center px-2 sm:px-3 py-1 rounded-full text-xs font-medium bg-gradient-to-r from-yellow-100 to-yellow-200 text-yellow-800 border border-yellow-300">
+                          {client.package}
+                        </span>
+                      </td>
+                      <td className="px-3 sm:px-4 lg:px-6 py-3 whitespace-nowrap hidden lg:table-cell">
+                        <div className="flex items-center">
+                          <div className="w-5 h-5 bg-gradient-to-br from-blue-500 to-blue-600 rounded-full flex items-center justify-center mr-2 flex-shrink-0">
+                            <svg className="w-2.5 h-2.5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                            </svg>
+                          </div>
+                          <span className="text-xs sm:text-sm text-gray-900 dark:text-white truncate">{client.deadline}</span>
+                        </div>
+                      </td>
+                      <td className="px-3 sm:px-4 lg:px-6 py-3 whitespace-nowrap hidden md:table-cell">
+                        <span className={`inline-flex items-center px-2 sm:px-3 py-1 rounded-full text-xs font-medium ${client.dp === 'paid' ? 'bg-green-100 text-green-800 border border-green-200' :
+                            client.dp === 'down-payment' ? 'bg-blue-100 text-blue-800 border border-blue-200' :
+                              client.dp.includes('termin') ? 'bg-yellow-100 text-yellow-800 border border-yellow-200' :
+                                'bg-red-100 text-red-800 border border-red-200'
+                          }`}>
+                          {client.dp}
+                        </span>
+                      </td>
+                      <td className="px-3 sm:px-4 lg:px-6 py-3 whitespace-nowrap hidden xl:table-cell">
+                        <span className={`inline-flex items-center px-2 sm:px-3 py-1 rounded-full text-xs font-medium ${client.category === 'Company Profil' ? 'bg-purple-100 text-purple-800 border border-purple-200' :
+                            client.category === 'Web Design' ? 'bg-blue-100 text-blue-800 border border-blue-200' :
+                              client.category === 'SMM' ? 'bg-pink-100 text-pink-800 border border-pink-200' :
+                                client.category === 'Logo' ? 'bg-orange-100 text-orange-800 border border-orange-200' :
+                                  'bg-gray-100 text-gray-800 border border-gray-200'
+                          }`}>
+                          {client.category || 'Tidak ada'}
+                        </span>
+                      </td>
+                      <td className="px-2 sm:px-3 lg:px-6 py-3 text-center">
+                        <div className="flex items-center justify-center space-x-1">
+                          <button
+                            onClick={() => handleCreateProject(client)}
+                            className="bg-gradient-to-r from-green-500 to-green-600 hover:from-green-600 hover:to-green-700 text-white p-1.5 sm:p-2 rounded text-xs font-medium transition-all duration-200 shadow-sm hover:shadow-md flex items-center justify-center"
+                            title="Buat Project"
+                          >
+                            <svg className="w-3 h-3 sm:w-4 sm:h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
+                            </svg>
+                          </button>
+                          <button
+                            onClick={() => handleEdit(client)}
+                            className="bg-gradient-to-r from-yellow-500 to-yellow-600 hover:from-yellow-600 hover:to-yellow-700 text-white p-1.5 sm:p-2 rounded text-xs font-medium transition-all duration-200 shadow-sm hover:shadow-md flex items-center justify-center"
+                            title="Edit Klien"
+                          >
+                            <svg className="w-3 h-3 sm:w-4 sm:h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                            </svg>
+                          </button>
+                          <button
+                            onClick={() => handleDelete(client.id)}
+                            className="bg-gradient-to-r from-red-500 to-red-600 hover:from-red-600 hover:to-red-700 text-white p-1.5 sm:p-2 rounded text-xs font-medium transition-all duration-200 shadow-sm hover:shadow-md flex items-center justify-center"
+                            title="Hapus Klien"
+                          >
+                            <svg className="w-3 h-3 sm:w-4 sm:h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                            </svg>
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
             </table>
           </div>
         </div>
@@ -676,11 +903,10 @@ const ClientList = () => {
                     key={page}
                     onClick={() => loadClients(page, searchTerm)}
                     disabled={loading}
-                    className={`px-2 sm:px-3 py-1.5 sm:py-2 text-xs sm:text-sm font-medium rounded-lg ${
-                      currentPage === page
+                    className={`px-2 sm:px-3 py-1.5 sm:py-2 text-xs sm:text-sm font-medium rounded-lg ${currentPage === page
                         ? 'bg-blue-600 text-white'
                         : 'text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700'
-                    } disabled:opacity-50 disabled:cursor-not-allowed`}
+                      } disabled:opacity-50 disabled:cursor-not-allowed`}
                   >
                     {page}
                   </button>
